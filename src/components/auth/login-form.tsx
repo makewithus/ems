@@ -332,7 +332,8 @@ export function EmployeeLoginForm() {
                 await signIn(empEmail.trim().toLowerCase(), password, "employee");
                 targetEmail = empEmail;
                 signedIn = true;
-              } catch (err: any) {
+              } catch (caught: unknown) {
+                const err = caught as { message?: string; code?: string };
                 lastError = err;
                 const errStr = err.message || err.code || "";
                 if (!errStr.includes("invalid-credential") && !errStr.includes("wrong-password") && !errStr.includes("user-not-found")) {
@@ -341,9 +342,9 @@ export function EmployeeLoginForm() {
               }
             }
           }
-        } catch (lookupErr: any) {
+        } catch (lookupErr: unknown) {
           // If Firestore lookup fails or threw a re-thrown error, propagate non-auth errors
-          if (lookupErr.message?.includes("admin account")) throw lookupErr;
+          if ((lookupErr as { message?: string } | null)?.message?.includes("admin account")) throw lookupErr;
           // Otherwise silently fall through to direct email attempts
         }
 
@@ -360,7 +361,8 @@ export function EmployeeLoginForm() {
               targetEmail = currentEmail;
               signedIn = true;
               break;
-            } catch (err: any) {
+            } catch (caught: unknown) {
+              const err = caught as { message?: string; code?: string };
               lastError = err;
               const errStr = err.message || err.code || "";
               if (!errStr.includes("invalid-credential") && !errStr.includes("wrong-password") && !errStr.includes("user-not-found")) {
@@ -374,7 +376,7 @@ export function EmployeeLoginForm() {
         try {
           await signIn(targetEmail.trim().toLowerCase(), password, "employee");
           signedIn = true;
-        } catch (err: any) {
+        } catch (err: unknown) {
           lastError = err;
         }
       }
@@ -388,7 +390,7 @@ export function EmployeeLoginForm() {
         const uid = useAuthStore.getState().user?.uid;
         if (uid) {
           // Check by uid field FIRST. If it fails, they are on a ghost account (because the real employee record was updated with a new UID)
-          let empSnap = await getDocs(
+          const empSnap = await getDocs(
             query(collection(db, "employees"), where("uid", "==", uid))
           );
           

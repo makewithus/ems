@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, Clock, CalendarDays, DollarSign,
   FolderOpen, Bell, ClipboardList, BarChart3, Settings,
-  ChevronLeft, MessageSquare, AlertCircle, Crown, TrendingUp,
+  ChevronLeft, MessageSquare, AlertCircle, TrendingUp,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
 // import VoiceWidget from "@/components/VoiceWidget";
@@ -25,13 +25,6 @@ const NAV = [
   { href: "/issues",        label: "Issues",        icon: AlertCircle,      roles: ["super_admin","hr_admin"] },
 ];
 
-const EMPLOYER_SECTION = {
-  href: "/employer",
-  label: "Employer",
-  icon: Crown,
-  roles: ["super_admin", "hr_admin"],
-};
-
 interface SidebarProps { open: boolean; onToggle: () => void; }
 
 export default function Sidebar({ open, onToggle }: SidebarProps) {
@@ -39,9 +32,8 @@ export default function Sidebar({ open, onToggle }: SidebarProps) {
   const { role } = useAuthStore();
 
   const filtered = NAV.filter((n) => role && n.roles.includes(role));
-  const showEmployer = role && EMPLOYER_SECTION.roles.includes(role);
 
-  const linkStyle = (active: boolean, accentColor?: string) => ({
+  const linkStyle = (active: boolean) => ({
     display: "flex",
     alignItems: "center",
     gap: 14,
@@ -50,7 +42,7 @@ export default function Sidebar({ open, onToggle }: SidebarProps) {
     marginBottom: 4,
     textDecoration: "none",
     color: active ? "#fff" : "rgba(255,255,255,0.75)",
-    background: active ? (accentColor || "var(--brand-red)") : "transparent",
+    background: active ? "var(--brand-red)" : "transparent",
     fontSize: 13,
     fontWeight: active ? 600 : 500,
     transition: "background 0.15s ease, color 0.15s ease, padding 0.18s cubic-bezier(0.4,0,0.2,1)",
@@ -121,38 +113,6 @@ export default function Sidebar({ open, onToggle }: SidebarProps) {
           );
         })}
 
-        {/* Employer Section */}
-        {showEmployer && (
-          <>
-            <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "16px 0" }} />
-            {open && (
-              <div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "rgba(255,255,255,0.25)", padding: "0 4px", marginBottom: 6 }}>
-                ORGANIZATION
-              </div>
-            )}
-            {(() => {
-              const active = pathname.startsWith(EMPLOYER_SECTION.href);
-              return (
-                <Link
-                  href={EMPLOYER_SECTION.href}
-                  prefetch
-                  title={!open ? EMPLOYER_SECTION.label : undefined}
-                  style={{
-                    ...linkStyle(active, "#E53E3E"),
-                    background: active ? "#E53E3E" : "transparent",
-                  }}
-                  onMouseOver={(e) => { if (!active) { e.currentTarget.style.background = "rgba(229,62,62,0.12)"; e.currentTarget.style.color = "#fff"; } }}
-                  onMouseOut={(e)  => { if (!active) { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-inverse)"; } }}
-                >
-                  <Crown size={18} strokeWidth={active ? 2.5 : 1.5} style={{ minWidth: 18, flexShrink: 0, color: active ? "#fff" : "#E53E3E" }} />
-                  <span style={{ opacity: open ? 1 : 0, maxWidth: open ? 200 : 0, transition: "opacity 0.13s ease, max-width 0.18s cubic-bezier(0.4,0,0.2,1)", overflow: "hidden", whiteSpace: "nowrap", letterSpacing: "-0.02em" }}>
-                    {EMPLOYER_SECTION.label}
-                  </span>
-                </Link>
-              );
-            })()}
-          </>
-        )}
       </nav>
 
       {/* ── Voice Widget at bottom ── */}

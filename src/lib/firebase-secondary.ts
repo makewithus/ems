@@ -79,14 +79,14 @@ export async function updateEmployeeAuth(
           const cred = await signInWithEmailAndPassword(secondaryAuth, oldEmail, oldPassword);
           await updatePassword(cred.user, newPassword);
           return { email: oldEmail };
-        } catch (signInErr: any) {
+        } catch {
           // If old password is wrong/account lost, create fresh account with same email
           // (This handles cases where stored password got out of sync)
           try {
             const newCred = await createUserWithEmailAndPassword(secondaryAuth, oldEmail, newPassword);
             return { email: oldEmail, uid: newCred.user.uid };
-          } catch (createErr: any) {
-            if (createErr.code === "auth/email-already-in-use") {
+          } catch (createErr: unknown) {
+            if ((createErr as { code?: string } | null)?.code === "auth/email-already-in-use") {
               throw new Error("Cannot update password — the stored password is out of sync. Please set a new Login Email to reset this employee's credentials.");
             }
             throw createErr;
@@ -101,8 +101,8 @@ export async function updateEmployeeAuth(
     try {
       const newCred = await createUserWithEmailAndPassword(secondaryAuth, newEmail, finalPassword);
       return { email: newEmail, uid: newCred.user.uid };
-    } catch (createErr: any) {
-      if (createErr.code === "auth/email-already-in-use") {
+    } catch (createErr: unknown) {
+      if ((createErr as { code?: string } | null)?.code === "auth/email-already-in-use") {
         // Email already exists — try to sign in with the target password
         try {
           const cred = await signInWithEmailAndPassword(secondaryAuth, newEmail, finalPassword);

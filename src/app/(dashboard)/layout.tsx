@@ -82,6 +82,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [role, pathname, initialized, router]);
 
+  /* ── Mobile: close the overlay sidebar after navigating ── */
+  useEffect(() => {
+    if (isMobile) setSidebarOpen(false);
+  }, [pathname, isMobile]);
+
   const showSpinner = !user && !initialized && !timedOut;
   if (showSpinner) {
     return (

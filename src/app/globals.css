@@ -9,6 +9,7 @@
   --bg-secondary: #111111;
   --bg-dark: #060606;
   --bg-elevated: #161616;
+  --bg-tertiary: #1a1a1a; /* chart tooltip surface (was undefined -> transparent tooltips) */
   --bg-hover: rgba(255,49,49,.08);
   
   --border: rgba(255, 255, 255, 0.08);
@@ -637,3 +638,26 @@ tbody td {
   }
 }
 
+
+/* ============================================================
+   MOBILE — extra fixes
+   ============================================================ */
+@media (max-width: 767px) {
+  /* Task Kanban: stack columns instead of horizontal scrolling */
+  .tasks-kanban-grid {
+    grid-template-columns: 1fr !important;
+    overflow-x: visible !important;
+  }
+
+  /* Issues stats: 3 per row instead of 6 */
+  .issues-stats-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+  }
+
+  /* Prevent iOS Safari from auto-zooming when a field is focused (<16px) */
+  input.input-base,
+  select.input-base,
+  textarea.input-base {
+    font-size: 16px !important;
+  }
+}

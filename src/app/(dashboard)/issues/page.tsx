@@ -1,6 +1,7 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import { Check, AlertCircle, X, Sparkles, ExternalLink, RefreshCw, ChevronDown, ArrowRight } from "lucide-react";
+import { backendFetch } from "@/lib/backendApi";
 
 interface Issue {
   number:   number;
@@ -55,7 +56,6 @@ const PRIORITY_CONFIG: Record<string, { label: string; color: string; bg: string
 };
 
 const ALL_STATUSES = ["all", "open", "resolved"];
-const API_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 export default function IssuesPage() {
   const [issues, setIssues]             = useState<Issue[]>([]);
   const [docId, setDocId]               = useState("");
@@ -142,7 +142,7 @@ localStorage.setItem("ems_doc_id", id);
 
   // Doc title fetch karo
   try {
-    const res = await fetch(`${API_URL}/api/actions/doc-title?doc_id=${id}`);
+    const res = await backendFetch(`/api/actions/doc-title?doc_id=${encodeURIComponent(id)}`);
     const data = await res.json();
     const name = data.title || `Doc ${savedDocs.length + 1}`;
     
@@ -188,7 +188,7 @@ localStorage.setItem("ems_doc_id", id);
   const fetchIssues = async (id: string) => {
   setFetching(true);
   try {
-    const res = await fetch(`${API_URL}/api/actions/issues?doc_id=${id}`);
+    const res = await backendFetch(`/api/actions/issues?doc_id=${encodeURIComponent(id)}`);
     const data = await res.json();
     
     if (data.success) {
@@ -207,7 +207,7 @@ localStorage.setItem("ems_doc_id", id);
     if (!text.trim() || !docId) return;
     setLoading(true); setError("");
     try {
-      const res = await fetch(`${API_URL}/api/actions/preview`, {
+      const res = await backendFetch(`/api/actions/preview`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transcript: text, doc_id: docId }),
       });
@@ -221,7 +221,7 @@ localStorage.setItem("ems_doc_id", id);
   const handleConfirm = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/actions/execute`, {
+      const res = await backendFetch(`/api/actions/execute`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transcript: text, doc_id: docId, confirmed: true }),
       });
@@ -500,7 +500,7 @@ localStorage.setItem("ems_doc_id", id);
       )}
 
       {/* Stats */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6,1fr)", gap: 12, marginBottom: 24 }}>
+      <div className="issues-stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(6,1fr)", gap: 12, marginBottom: 24 }}>
         {ALL_STATUSES.slice(1).map(s => {
           const cfg = STATUS_CONFIG[s];
           return (

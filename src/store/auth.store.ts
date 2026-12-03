@@ -7,7 +7,7 @@ import {
   sendPasswordResetEmail,
   User,
 } from "firebase/auth";
-import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc} from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import { UserProfile, Role } from "@/types";
 

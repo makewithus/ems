@@ -7,7 +7,7 @@ import {
   MoreHorizontal, Mail, Phone, Building2, ChevronDown, Users, Loader2,
   Eye, Trash2, CheckCircle, XCircle, KeyRound, EyeOff, X,
 } from "lucide-react";
-import { formatDate, getInitials, calculateProfileCompletion } from "@/lib/utils";
+import { formatDate, getInitials} from "@/lib/utils";
 import { db } from "@/lib/firebase";
 import {
   collection, onSnapshot, query, orderBy,
@@ -66,7 +66,7 @@ function CredentialsModal({ emp, onClose }: { emp: EmpRow; onClose: () => void }
       if (res.uid) finalUid = res.uid;
 
       // Build update payload
-      const empUpdate: Record<string, any> = {
+      const empUpdate: Record<string, unknown> = {
         uid: finalUid,
         email: res.email || loginEmail,
         updatedAt: serverTimestamp(),

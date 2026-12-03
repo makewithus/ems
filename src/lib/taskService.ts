@@ -9,17 +9,16 @@ import {
   getDocs,
   query,
   where,
-  Timestamp,
 } from "firebase/firestore";
-import { Task, TaskStatus, TaskPriority, TaskActivityLog, Role } from "@/types";
+import { Task, TaskStatus, TaskActivityLog, Role } from "@/types";
 import { isValidUrl } from "./utils";
 
-export function toDateObj(val: any): Date | string {
+export function toDateObj(val: unknown): Date | string {
   if (!val) return "";
-  if (typeof val === "object" && typeof val.toDate === "function") {
-    return val.toDate();
+  if (typeof val === "object" && typeof (val as { toDate?: unknown }).toDate === "function") {
+    return (val as { toDate: () => Date }).toDate();
   }
-  return val;
+  return val as Date | string;
 }
 
 /* ─── Status Normalization & Predicates ──────────────────────── */
@@ -63,7 +62,7 @@ export function isTaskCancelled(status: string | undefined): boolean {
 export function isTaskOverdue(task: {
   deadline?: string;
   status?: string;
-  completedAt?: any;
+  completedAt?: unknown;
 }): boolean {
   if (!task.deadline) return false;
   if (isTaskCompleted(task.status) || isTaskCancelled(task.status)) return false;
@@ -83,7 +82,7 @@ export function isTaskOverdue(task: {
 
 export function isSubmissionDelayed(task: {
   deadline?: string;
-  submittedAt?: any;
+  submittedAt?: unknown;
 }): boolean {
   if (!task.deadline || !task.submittedAt) return false;
   try {
@@ -92,10 +91,11 @@ export function isSubmissionDelayed(task: {
     if (task.deadline.length === 10) {
       deadlineDate.setHours(23, 59, 59, 999);
     }
+    const sub = task.submittedAt as { toDate?: () => Date } | string | number | Date;
     const submittedDate =
-      typeof task.submittedAt?.toDate === "function"
-        ? task.submittedAt.toDate()
-        : new Date(task.submittedAt);
+      typeof (sub as { toDate?: unknown })?.toDate === "function"
+        ? (sub as { toDate: () => Date }).toDate()
+        : new Date(sub as string | number | Date);
     return submittedDate.getTime() > deadlineDate.getTime();
   } catch {
     return false;
@@ -301,7 +301,7 @@ export async function transitionTaskStatus(options: TransitionOptions): Promise<
     };
   }
 
-  const updates: Record<string, any> = {
+  const updates: Record<string, unknown> = {
     status: targetStatus,
     updatedAt: serverTimestamp(),
   };
@@ -381,8 +381,8 @@ export async function transitionTaskStatus(options: TransitionOptions): Promise<
       actorRole: actor.role,
       action: actionType,
       prevStatus,
-      newStatus: updates.status || targetStatus,
-      comment: comment || updates.overrideReason || "",
+      newStatus: (updates.status as string | undefined) || targetStatus,
+      comment: comment || (updates.overrideReason as string | undefined) || "",
     });
 
     // Send notifications
@@ -463,8 +463,8 @@ export async function transitionTaskStatus(options: TransitionOptions): Promise<
     }
 
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("transitionTaskStatus error:", err);
-    return { success: false, error: err?.message || "Failed to update task status" };
+    return { success: false, error: (err as { message?: string } | null)?.message || "Failed to update task status" };
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { parseTimeToMinutes, computeHoursWorked } from "@/lib/utils";
+import { parseTimeToMinutes} from "@/lib/utils";
 import { classifyAttendanceRecord, toLocalDateString, sanitizeAttendanceRecord } from "@/lib/attendanceService";
 import {
   collection, query, where, onSnapshot,
@@ -211,7 +211,6 @@ export async function recordClockOut(
   let resolvedClockIn = clockInTime;
   let breakStart = "";
   let breakEnd = "";
-  let currentStatus: AttendanceRecord["status"] = "Present";
 
   const existingSnap = await getDoc(doc(db, "attendance", docId));
   if (existingSnap.exists()) {
@@ -221,7 +220,6 @@ export async function recordClockOut(
     }
     breakStart = data.breakStart || "";
     breakEnd = data.breakEnd || "";
-    if (data.status) currentStatus = data.status;
   }
 
   if (!resolvedClockIn) {

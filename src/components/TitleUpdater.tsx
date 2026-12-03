@@ -11,7 +11,7 @@ export default function TitleUpdater() {
       let pageName = 'Home';
       
       if (segments.length > 0) {
-        let lastSegment = segments[segments.length - 1];
+        const lastSegment = segments[segments.length - 1];
         
         // Handle specific naming for better clarity
         if (lastSegment === 'add' && segments.length > 1) {

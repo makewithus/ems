@@ -23,7 +23,7 @@ export default function ResetPasswordPage() {
     resolver: zodResolver(schema),
   });
 
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async () => {
     setError("");
     try {
       // Logic for password reset update will call Firebase auth update here

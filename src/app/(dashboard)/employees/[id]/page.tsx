@@ -1,11 +1,12 @@
 "use client";
+import type { FirestoreDoc } from "@/types";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft, Edit2, UserCheck, UserX, Mail, Phone,
   MapPin, Building2, Calendar, DollarSign, Loader2,
   Save, X, ChevronDown, Eye, EyeOff, CalendarClock,
-  KeyRound, ClipboardList,
+  KeyRound,
 } from "lucide-react";
 import { formatDate, getInitials, formatCurrency, EMPLOYMENT_TYPES, calculateProfileCompletion, computeHoursWorked, formatPayrollMonth } from "@/lib/utils";
 import { sanitizeAttendanceRecord } from "@/lib/attendanceService";
@@ -54,7 +55,6 @@ function EditModal({ emp, onClose, onSaved }: { emp: Emp; onClose: () => void; o
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [showConfirmPass, setShowConfirmPass] = useState(false);
-  const [showCurrentPass, setShowCurrentPass] = useState(false);
   const [passError, setPassError] = useState("");
 
   const set = (k: keyof Emp, v: string | number) =>
@@ -460,7 +460,7 @@ function getOrdinal(n: number): string {
 
 /* ── Live Tab Sub-components (A-30 remediation) ──────────── */
 function EmployeeAttendanceTab({ employeeId }: { employeeId: string }) {
-  const [records, setRecords] = useState<any[]>([]);
+  const [records, setRecords] = useState<FirestoreDoc[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -470,7 +470,7 @@ function EmployeeAttendanceTab({ employeeId }: { employeeId: string }) {
         const q = query(collection(db, "attendance"), where("employeeId", "==", employeeId));
         const snap = await getDocs(q);
         const rows = snap.docs.map((d) => sanitizeAttendanceRecord({ id: d.id, ...d.data() }));
-        rows.sort((a: any, b: any) => (b.date || "").localeCompare(a.date || ""));
+        rows.sort((a: FirestoreDoc, b: FirestoreDoc) => (b.date || "").localeCompare(a.date || ""));
         setRecords(rows);
       } catch {
         setRecords([]);
@@ -528,7 +528,7 @@ function EmployeeAttendanceTab({ employeeId }: { employeeId: string }) {
 }
 
 function EmployeeTasksTab({ emp }: { emp: Emp }) {
-  const [tasks, setTasks] = useState<any[]>([]);
+  const [tasks, setTasks] = useState<FirestoreDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const { role } = useAuthStore();
   const isAdmin = role === "super_admin" || role === "hr_admin";
@@ -536,7 +536,7 @@ function EmployeeTasksTab({ emp }: { emp: Emp }) {
   useEffect(() => {
     const fetchTasks = async () => {
       try {
-        let snapDocs: any[] = [];
+        let snapDocs: { id: string; data: () => FirestoreDoc }[] = [];
         if (isAdmin) {
           const snap = await getDocs(collection(db, "tasks"));
           snapDocs = snap.docs;
@@ -556,8 +556,8 @@ function EmployeeTasksTab({ emp }: { emp: Emp }) {
 
         const fullName = `${emp.firstName} ${emp.lastName}`.toLowerCase();
         const rows = snapDocs
-          .map((d: any) => ({ id: d.id, ...d.data() }))
-          .filter((t: any) => {
+          .map((d) => ({ id: d.id, ...d.data() }) as FirestoreDoc)
+          .filter((t: FirestoreDoc) => {
             return (
               t.assigneeId === emp.uid ||
               t.assigneeId === emp.employeeId ||
@@ -627,7 +627,7 @@ function EmployeeTasksTab({ emp }: { emp: Emp }) {
 }
 
 function EmployeeLeavesTab({ employeeId, uid }: { employeeId: string; uid?: string }) {
-  const [leaves, setLeaves] = useState<any[]>([]);
+  const [leaves, setLeaves] = useState<FirestoreDoc[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -641,7 +641,7 @@ function EmployeeLeavesTab({ employeeId, uid }: { employeeId: string; uid?: stri
         const snap = await getDocs(q);
         const rows = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((l: any) => l.employeeId === employeeId || (uid && l.userId === uid));
+          .filter((l: FirestoreDoc) => l.employeeId === employeeId || (uid && l.userId === uid));
         setLeaves(rows);
       } catch {
         setLeaves([]);
@@ -696,7 +696,7 @@ function EmployeeLeavesTab({ employeeId, uid }: { employeeId: string; uid?: stri
 }
 
 function EmployeePayrollTab({ employeeId }: { employeeId: string }) {
-  const [payroll, setPayroll] = useState<any[]>([]);
+  const [payroll, setPayroll] = useState<FirestoreDoc[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -764,7 +764,7 @@ function EmployeePayrollTab({ employeeId }: { employeeId: string }) {
 }
 
 function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
-  const [docs, setDocs] = useState<any[]>([]);
+  const [docs, setDocs] = useState<FirestoreDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const { role } = useAuthStore();
   const isAdmin = role === "super_admin" || role === "hr_admin";
@@ -782,7 +782,7 @@ function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
         const snap = await getDocs(q);
         const rows = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((d: any) => d.employeeId === employeeId || d.folderId === "3");
+          .filter((d: FirestoreDoc) => d.employeeId === employeeId || d.folderId === "3");
         setDocs(rows);
       } catch {
         setDocs([]);

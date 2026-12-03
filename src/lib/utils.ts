@@ -240,7 +240,7 @@ export function isValidUrl(url: string | undefined | null): boolean {
   }
 }
 
-export function formatPayrollMonth(month: any, year?: any): string {
+export function formatPayrollMonth(month: unknown, year?: unknown): string {
   if (!month) return "—";
   if (typeof month === "number" || (!isNaN(Number(month)) && String(month).trim().length <= 2)) {
     const m = Number(month);

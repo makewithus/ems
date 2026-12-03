@@ -1,4 +1,5 @@
 "use client";
+import type { FirestoreDoc } from "@/types";
 import { useState, useEffect } from "react";
 import {
   Users, Clock, CalendarDays, DollarSign,
@@ -7,7 +8,7 @@ import {
 } from "lucide-react";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList,
 } from "recharts";
 import {
   collection, onSnapshot, query, orderBy, updateDoc, doc, serverTimestamp, where,
@@ -15,15 +16,22 @@ import {
 import { db } from "@/lib/firebase";
 import { useAuthStore } from "@/store/auth.store";
 import { toast } from "sonner";
-import { reconcileAttendanceForDate, sanitizeAttendanceRecord } from "@/lib/attendanceService";
+import { reconcileAttendanceForDate, sanitizeAttendanceRecord, type EmployeeInfo, type AttendanceItem, type LeaveItem } from "@/lib/attendanceService";
 
-const PIE_COLORS = [
-  "var(--text-primary)",
-  "var(--brand-red)",
-  "#d98c00",
-  "var(--text-secondary)",
-  "var(--text-muted)",
-];
+/* ─── Chart palette (validated for CVD + contrast on the #0a0a0a card surface) ─── */
+// Categorical slots, assigned in fixed order — never cycled.
+const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+// Each leave type keeps the same colour no matter which types are present.
+const LEAVE_TYPE_ORDER = ["Casual", "Sick", "Annual", "Unpaid", "Maternity", "Paternity", "Compensatory", "Bereavement"];
+const leaveTypeColor = (name: string) => {
+  const i = LEAVE_TYPE_ORDER.indexOf(name);
+  return i >= 0 ? SERIES[i] : "#8a8a8a"; // unknown / "Other" → neutral gray
+};
+// Attendance trio — validated all-pairs (colour-blind safe); legend names each one.
+const ATT_COLORS = { present: "#00a888", late: "#338ced", absent: "#e76624" };
+const CHART_GRID = "rgba(255,255,255,0.07)";
+const AXIS_TICK = { fontSize: 11, fill: "var(--text-secondary)" };
+const CHART_SURFACE = "#0a0a0a";
 
 const tooltipStyle = {
   backgroundColor: "var(--bg-tertiary)",
@@ -31,7 +39,13 @@ const tooltipStyle = {
   borderRadius: 8,
   fontSize: 12,
   color: "var(--text-primary)",
+  padding: "8px 12px",
+  boxShadow: "0 8px 24px rgba(0,0,0,0.5)",
 };
+const tooltipLabelStyle = { color: "var(--text-primary)", fontWeight: 600, marginBottom: 4 };
+const tooltipItemStyle = { color: "var(--text-primary)", padding: 0 };
+const tooltipWrapper = { zIndex: 10, outline: "none" };
+const chartSubtitle = { fontSize: 11, color: "var(--text-muted)", marginTop: 2, marginBottom: 14 };
 
 type LeaveRequest = {
   id: string;
@@ -47,10 +61,10 @@ export default function AdminDashboard() {
 
   /* ─── Live state ─── */
   const [employeeCount, setEmployeeCount] = useState(0);
-  const [rawEmployees, setRawEmployees]   = useState<any[]>([]);
-  const [todayAttendance, setTodayAttendance] = useState<any[]>([]);
-  const [approvedLeavesList, setApprovedLeavesList] = useState<any[]>([]);
-  const [presentCount, setPresentCount]   = useState(0);
+  const [rawEmployees, setRawEmployees]   = useState<EmployeeInfo[]>([]);
+  const [todayAttendance, setTodayAttendance] = useState<AttendanceItem[]>([]);
+  const [approvedLeavesList, setApprovedLeavesList] = useState<LeaveItem[]>([]);
+  const [, setPresentCount]   = useState(0);
 
   const [documentCount, setDocumentCount] = useState(0);
   const [noticeCount, setNoticeCount]     = useState(0);
@@ -69,22 +83,26 @@ export default function AdminDashboard() {
     const q = query(collection(db, "employees"), orderBy("createdAt", "asc"));
     const unsub = onSnapshot(q, (snap) => {
       const allEmps = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setRawEmployees(allEmps);
+      setRawEmployees(allEmps as EmployeeInfo[]);
       // Exclude archived employees so count reflects real active/inactive headcount
-      const activeEmps = allEmps.filter((e: any) => e.status !== "Archived");
+      const activeEmps = allEmps.filter((e: FirestoreDoc) => e.status !== "Archived");
       setEmployeeCount(activeEmps.length);
 
       // Department breakdown (exclude archived)
       const deptMap: Record<string, number> = {};
-      activeEmps.forEach((e: any) => {
+      activeEmps.forEach((e: FirestoreDoc) => {
         const dept = e.department || "Other";
         deptMap[dept] = (deptMap[dept] || 0) + 1;
       });
-      setDepartmentData(Object.entries(deptMap).map(([name, count]) => ({ name, count })));
+      setDepartmentData(
+        Object.entries(deptMap)
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      );
 
       // Employee growth by month (from createdAt timestamps, exclude archived)
       const monthMap: Record<string, number> = {};
-      activeEmps.forEach((e: any) => {
+      activeEmps.forEach((e: FirestoreDoc) => {
         if (!e.createdAt) return;
         const d = e.createdAt.toDate ? e.createdAt.toDate() : new Date(e.createdAt);
         const key = d.toLocaleString("default", { month: "short", year: "2-digit" });
@@ -103,7 +121,7 @@ export default function AdminDashboard() {
       const today = new Date();
       const weekEnd = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
       let bdays = 0;
-      activeEmps.forEach((e: any) => {
+      activeEmps.forEach((e: FirestoreDoc) => {
         if (!e.dob) return;
         const dob = new Date(e.dob);
         const thisYearBday = new Date(today.getFullYear(), dob.getMonth(), dob.getDate());
@@ -120,9 +138,9 @@ export default function AdminDashboard() {
     const q = query(collection(db, "attendance"), where("date", "==", todayDateStr));
     const unsub = onSnapshot(q, (snap) => {
       const records = snap.docs.map((d) => sanitizeAttendanceRecord({ id: d.id, ...d.data() }));
-      setTodayAttendance(records);
+      setTodayAttendance(records as AttendanceItem[]);
       let present = 0;
-      records.forEach((d: any) => {
+      records.forEach((d: FirestoreDoc) => {
         const s = d.status ?? "";
         if (s === "Present" || s === "Late") present++;
       });
@@ -154,7 +172,7 @@ export default function AdminDashboard() {
       const result = weekDates.map((dateStr, i) => {
         const recon = reconcileAttendanceForDate({
           employees: rawEmployees,
-          attendanceRecords: records as any[],
+          attendanceRecords: records as AttendanceItem[],
           approvedLeaves: approvedLeavesList,
           dateStr,
         });
@@ -174,15 +192,15 @@ export default function AdminDashboard() {
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "leaveRequests"), (snap) => {
       const allLeaves = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setApprovedLeavesList(allLeaves.filter((l: any) => l.status === "Approved"));
+      setApprovedLeavesList(allLeaves.filter((l: FirestoreDoc) => l.status === "Approved") as LeaveItem[]);
       const typeMap: Record<string, number> = {};
       snap.docs.forEach((d) => {
         const t = d.data().leaveType ?? "Other";
         typeMap[t] = (typeMap[t] || 0) + 1;
       });
-      const arr = Object.entries(typeMap).map(([name, value], i) => ({
-        name, value, color: PIE_COLORS[i % PIE_COLORS.length],
-      }));
+      const arr = Object.entries(typeMap)
+        .map(([name, value]) => ({ name, value, color: leaveTypeColor(name) }))
+        .sort((a, b) => b.value - a.value);
       setLeaveTypeData(arr);
     }, () => {});
     return () => unsub();
@@ -278,6 +296,7 @@ export default function AdminDashboard() {
   };
 
   const pendingCount = pendingLeaves.length;
+  const leaveTotal = leaveTypeData.reduce((sum, d) => sum + d.value, 0);
 
   /* ── Format payroll total ── */
   const formatPayroll = (n: number) => {
@@ -345,7 +364,8 @@ export default function AdminDashboard() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16, marginBottom: 16 }}>
         {/* Attendance Trend */}
         <div className="card" style={{ padding: "20px 20px 12px" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Weekly Attendance</div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>Weekly Attendance</div>
+          <div style={chartSubtitle}>Employees present, late and absent each day this week</div>
           {attendanceData.length === 0 ? (
             <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
               No attendance records this week
@@ -353,14 +373,21 @@ export default function AdminDashboard() {
           ) : (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={attendanceData} barSize={10} barGap={2}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
-                <XAxis dataKey="day" tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--bg-secondary)" }} />
-                <Bar dataKey="present" fill="var(--text-primary)" radius={[0, 0, 0, 0]} name="Present" />
-                <Bar dataKey="absent"  fill="var(--brand-red)" radius={[0, 0, 0, 0]} name="Absent" />
-                <Bar dataKey="late"    fill="var(--text-muted)" radius={[0, 0, 0, 0]} name="Late" />
-                <Legend iconSize={8} wrapperStyle={{ fontSize: 11, color: "var(--text-muted)" }} />
+                <CartesianGrid vertical={false} stroke={CHART_GRID} />
+                <XAxis dataKey="day" tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} width={28} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  labelStyle={tooltipLabelStyle}
+                  itemStyle={tooltipItemStyle}
+                  wrapperStyle={tooltipWrapper}
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  formatter={(v: number, name: string) => [`${v} employee${v === 1 ? "" : "s"}`, name]}
+                />
+                <Bar dataKey="present" fill={ATT_COLORS.present} radius={[4, 4, 0, 0]} name="Present" />
+                <Bar dataKey="late"    fill={ATT_COLORS.late}    radius={[4, 4, 0, 0]} name="Late" />
+                <Bar dataKey="absent"  fill={ATT_COLORS.absent}  radius={[4, 4, 0, 0]} name="Absent" />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, color: "var(--text-secondary)", paddingTop: 6 }} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -368,25 +395,42 @@ export default function AdminDashboard() {
 
         {/* Employee Growth */}
         <div className="card" style={{ padding: "20px 20px 12px" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Employee Growth</div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>Employee Growth</div>
+          <div style={chartSubtitle}>Total headcount at the end of each month (last 6 months)</div>
           {growthData.length === 0 ? (
             <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
               No employee data yet
             </div>
           ) : (
             <ResponsiveContainer width="100%" height={200}>
-              <AreaChart data={growthData}>
+              <AreaChart data={growthData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="empGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%"  stopColor="#3B82F6" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                    <stop offset="5%"  stopColor={SERIES[0]} stopOpacity={0.3} />
+                    <stop offset="95%" stopColor={SERIES[0]} stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-strong)" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
-                <Area type="monotone" dataKey="employees" stroke="var(--text-primary)" fill="transparent" strokeWidth={2} dot={{ r: 3, fill: "var(--text-primary)" }} name="Employees" />
+                <CartesianGrid vertical={false} stroke={CHART_GRID} />
+                <XAxis dataKey="month" tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} width={28} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  labelStyle={tooltipLabelStyle}
+                  itemStyle={tooltipItemStyle}
+                  wrapperStyle={tooltipWrapper}
+                  cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }}
+                  formatter={(v: number) => [`${v} employee${v === 1 ? "" : "s"}`, "Headcount"]}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="employees"
+                  stroke={SERIES[0]}
+                  fill="url(#empGrad)"
+                  strokeWidth={2}
+                  dot={{ r: 4, fill: SERIES[0], stroke: CHART_SURFACE, strokeWidth: 2 }}
+                  activeDot={{ r: 5, fill: SERIES[0], stroke: CHART_SURFACE, strokeWidth: 2 }}
+                  name="Headcount"
+                />
               </AreaChart>
             </ResponsiveContainer>
           )}
@@ -397,19 +441,29 @@ export default function AdminDashboard() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16, marginBottom: 16 }}>
         {/* Dept breakdown — live */}
         <div className="card" style={{ padding: "20px 20px 12px" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Employees by Department</div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>Employees by Department</div>
+          <div style={chartSubtitle}>Number of active employees in each department</div>
           {departmentData.length === 0 ? (
             <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
               No department data
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={departmentData} layout="vertical" barSize={10}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: "var(--text-muted)" }} axisLine={false} tickLine={false} width={100} />
-                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "var(--bg-secondary)" }} />
-                <Bar dataKey="count" fill="var(--text-primary)" radius={[0, 0, 0, 0]} name="Employees" />
+            <ResponsiveContainer width="100%" height={Math.max(200, departmentData.length * 34)}>
+              <BarChart data={departmentData} layout="vertical" barSize={12} margin={{ right: 28 }}>
+                <CartesianGrid stroke={CHART_GRID} horizontal={false} />
+                <XAxis type="number" tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} />
+                <YAxis type="category" dataKey="name" tick={AXIS_TICK} axisLine={false} tickLine={false} width={110} interval={0} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  labelStyle={tooltipLabelStyle}
+                  itemStyle={tooltipItemStyle}
+                  wrapperStyle={tooltipWrapper}
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  formatter={(v: number) => [`${v} employee${v === 1 ? "" : "s"}`, "Headcount"]}
+                />
+                <Bar dataKey="count" fill={SERIES[0]} radius={[0, 4, 4, 0]} name="Headcount">
+                  <LabelList dataKey="count" position="right" style={{ fontSize: 11, fill: "var(--text-secondary)" }} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -417,29 +471,70 @@ export default function AdminDashboard() {
 
         {/* Leave Pie */}
         <div className="card" style={{ padding: "20px 20px 12px" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Leave Distribution</div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>Leave Distribution</div>
+          <div style={chartSubtitle}>All leave requests by type (any status)</div>
           {leaveTypeData.length === 0 ? (
             <div style={{ height: 160, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
               No leave requests yet
             </div>
           ) : (
             <>
-              <ResponsiveContainer width="100%" height={160}>
-                <PieChart>
-                  <Pie data={leaveTypeData} cx="50%" cy="50%" innerRadius={45} outerRadius={68} dataKey="value" paddingAngle={3}>
-                    {leaveTypeData.map((entry, i) => <Cell key={i} fill={entry.color} />)}
-                  </Pie>
-                  <Tooltip contentStyle={tooltipStyle} />
-                </PieChart>
-              </ResponsiveContainer>
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+              <div style={{ position: "relative" }}>
+                <ResponsiveContainer width="100%" height={170}>
+                  <PieChart>
+                    <Pie
+                      data={leaveTypeData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={50}
+                      outerRadius={72}
+                      dataKey="value"
+                      nameKey="name"
+                      paddingAngle={leaveTypeData.length > 1 ? 2 : 0}
+                      stroke={leaveTypeData.length > 1 ? CHART_SURFACE : "none"}
+                      strokeWidth={2}
+                    >
+                      {leaveTypeData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      labelStyle={tooltipLabelStyle}
+                      itemStyle={tooltipItemStyle}
+                      wrapperStyle={tooltipWrapper}
+                      content={({ active, payload }) => {
+                        const p = payload?.[0];
+                        if (!active || !p) return null;
+                        const v = Number(p.value) || 0;
+                        const pct = leaveTotal ? Math.round((v / leaveTotal) * 100) : 0;
+                        return (
+                          <div style={tooltipStyle}>
+                            <div style={tooltipLabelStyle}>{String((p.payload as { name?: string } | undefined)?.name ?? p.name)} leave</div>
+                            <div style={tooltipItemStyle}>{v} request{v === 1 ? "" : "s"} ({pct}%)</div>
+                          </div>
+                        );
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                {/* Centre total */}
+                <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
+                  <div style={{ fontSize: 22, fontWeight: 700, color: "var(--text-primary)", lineHeight: 1 }}>{leaveTotal}</div>
+                  <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 4 }}>Total requests</div>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                 {leaveTypeData.map((d) => (
-                  <div key={d.name} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-secondary)" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ width: 8, height: 8, borderRadius: "50%", background: d.color, display: "inline-block" }} />
+                  <div key={d.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "var(--text-secondary)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ width: 10, height: 10, borderRadius: 3, background: d.color, display: "inline-block" }} />
                       {d.name}
                     </div>
-                    <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>{d.value}</span>
+                    <span style={{ color: "var(--text-primary)" }}>
+                      <strong>{d.value}</strong>
+                      <span style={{ color: "var(--text-muted)", marginLeft: 6 }}>
+                        {leaveTotal ? Math.round((d.value / leaveTotal) * 100) : 0}%
+                      </span>
+                    </span>
                   </div>
                 ))}
               </div>

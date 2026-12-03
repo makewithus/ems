@@ -41,7 +41,6 @@ export function generatePayslipPdf(data: PayslipData) {
   const contentWidth = pageWidth - margin * 2;
 
   // Colors
-  const primaryColor = [220, 38, 38]; // MakeWithUs Brand Red
   const darkColor = [24, 24, 27];     // Zinc 900
   const grayColor = [113, 113, 122];  // Zinc 500
   const lightBg = [244, 244, 245];    // Zinc 100

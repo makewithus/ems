@@ -423,7 +423,7 @@ export default function AddEmployeePage() {
                   <Lock size={14} /> Setting employee portal credentials
                 </p>
                 <p style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-                  The employee's login email will be generated automatically. Set a password and share it with the employee via WhatsApp. They can log in at <strong>/login/employee</strong>.
+                  The employee&apos;s login email will be generated automatically. Set a password and share it with the employee via WhatsApp. They can log in at <strong>/login/employee</strong>.
                 </p>
               </div>
 

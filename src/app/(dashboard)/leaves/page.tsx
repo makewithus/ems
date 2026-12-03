@@ -1,8 +1,9 @@
 "use client";
+import type { TimestampLike } from "@/types";
 import { useState, useEffect } from "react";
 import { Plus, Check, X, MessageSquare, Loader2 } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { LEAVE_TYPES } from "@/lib/utils";
@@ -72,7 +73,7 @@ type LeaveRow = {
   employeeId?: string;
   rawStartDate?: string;
   rawEndDate?: string;
-  rawCreatedAt?: any;
+  rawCreatedAt?: TimestampLike | null;
 };
 
 const TABS = ["All", "Pending", "Approved", "Rejected", "Cancelled"];
@@ -133,7 +134,7 @@ export default function LeavesPage() {
             };
           });
           if (!isAdmin) {
-            rows.sort((a: any, b: any) => {
+            rows.sort((a, b) => {
               const aTime = a.rawCreatedAt?.toMillis?.() || (a.rawCreatedAt?.seconds ? a.rawCreatedAt.seconds * 1000 : 0);
               const bTime = b.rawCreatedAt?.toMillis?.() || (b.rawCreatedAt?.seconds ? b.rawCreatedAt.seconds * 1000 : 0);
               return bTime - aTime;
@@ -155,7 +156,7 @@ export default function LeavesPage() {
 
 
   /* ── Submit leave (employee) — writes to Firestore ── */
-  const onInvalid = (fieldErrors: any) => {
+  const onInvalid = (fieldErrors: FieldErrors<FormData>) => {
     if (fieldErrors.endDate) {
       toast.error(fieldErrors.endDate.message || "End date cannot be earlier than the start date.");
     } else if (fieldErrors.startDate) {
@@ -271,10 +272,11 @@ export default function LeavesPage() {
         }
       })().catch((err) => console.warn("Background notification dispatch:", err));
 
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Leave request submission error:", err);
-      const apiMessage = err?.message
-        ? `Failed to submit leave request: ${err.message}`
+      const errMsg = (err as { message?: string } | null)?.message;
+      const apiMessage = errMsg
+        ? `Failed to submit leave request: ${errMsg}`
         : "Failed to submit leave request. Please check permissions and try again.";
       toast.error(apiMessage);
     }

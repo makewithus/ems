@@ -12,21 +12,14 @@ import {
   User,
   Calendar,
   TrendingUp,
-  FileCheck2,
-  CheckCircle2,
   History,
-  AlertTriangle,
   Clock,
-  ExternalLink,
-  MessageSquare,
-  ShieldCheck,
   RotateCcw,
-  Search,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
-import { formatDate, formatDateTime, timeAgo, TASK_STATUS, TASK_PRIORITIES, isValidUrl } from "@/lib/utils";
+import { formatDate, formatDateTime, TASK_STATUS, isValidUrl } from "@/lib/utils";
 import { toast } from "sonner";
 import { db } from "@/lib/firebase";
 import {
@@ -40,9 +33,8 @@ import {
   deleteDoc,
   serverTimestamp,
   where,
-  getDocs,
 } from "firebase/firestore";
-import { Task, TaskPriority, TaskStatus, TaskActivityLog, Role } from "@/types";
+import { Task, TaskPriority, TaskStatus, TaskActivityLog} from "@/types";
 import {
   transitionTaskStatus,
   logTaskActivity,
@@ -52,7 +44,6 @@ import {
   isTaskPending,
   isTaskOverdue,
   isSubmissionDelayed,
-  calculateProgress,
   normalizeTaskStatus,
   toDateObj,
 } from "@/lib/taskService";
@@ -83,6 +74,30 @@ const COLUMNS: { status: TaskStatus; label: string; color: string }[] = [
 
 type EmpOption = { uid: string; name: string; employeeId: string };
 
+/* ─── Long-text handling for task cards ─────────────────────── */
+// Break long words / URLs so they never overflow the card.
+const WRAP_TEXT: React.CSSProperties = { overflowWrap: "anywhere", wordBreak: "break-word", minWidth: 0 };
+
+const clampLines = (lines: number): React.CSSProperties => ({
+  display: "-webkit-box",
+  WebkitLineClamp: lines,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+});
+
+const isLongText = (text: string, threshold = 140) => text.length > threshold || text.split("\n").length > 3;
+
+const SHOW_MORE_BTN: React.CSSProperties = {
+  background: "none",
+  border: "none",
+  padding: 0,
+  marginTop: 4,
+  fontSize: 11,
+  fontWeight: 600,
+  color: "var(--accent-blue)",
+  cursor: "pointer",
+};
+
 export default function TasksPage() {
   const { role, user, profile } = useAuthStore();
   const isAdmin = role === "super_admin" || role === "hr_admin";
@@ -94,6 +109,17 @@ export default function TasksPage() {
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [saving, setSaving] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
+  // Admin-only: filter board/list to a single employee's tasks ("" = all)
+  const [employeeFilter, setEmployeeFilter] = useState("");
+  // Task ids whose long description is expanded on the card / list row
+  const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set());
+  const toggleExpanded = (id: string) =>
+    setExpandedTasks((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // Create Task Form State
   const [newTask, setNewTask] = useState({
@@ -203,9 +229,20 @@ export default function TasksPage() {
     let unsub: (() => void) | undefined;
     let unsub2: (() => void) | undefined;
     let unsub3: (() => void) | undefined;
-    const taskMap = new Map<string, Task>();
+    // One map per listener, each rebuilt from its latest snapshot, so deleted
+    // (or reassigned-away) tasks are dropped instead of lingering in the UI.
+    const sourceMaps: Record<string, Map<string, Task>> = {};
+
+    const applySnapshot = (source: string, snap: import("firebase/firestore").QuerySnapshot) => {
+      const m = new Map<string, Task>();
+      snap.docs.forEach((d) => m.set(d.id, mapDoc(d)));
+      sourceMaps[source] = m;
+      mergeAndSet();
+    };
 
     const mergeAndSet = () => {
+      const taskMap = new Map<string, Task>();
+      Object.values(sourceMaps).forEach((m) => m.forEach((t, id) => taskMap.set(id, t)));
       const taskList = Array.from(taskMap.values());
       if (!isAdmin) {
         taskList.sort((a, b) => {
@@ -258,10 +295,7 @@ export default function TasksPage() {
       const q = query(collection(db, "tasks"), orderBy("createdAt", "desc"));
       unsub = onSnapshot(
         q,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
+        (snap) => applySnapshot("all", snap),
         (err) => {
           console.error("Tasks listener error:", err);
           setLoading(false);
@@ -272,30 +306,9 @@ export default function TasksPage() {
       const q2 = query(collection(db, "tasks"), where("assignedTo", "==", user.uid));
       const q3 = query(collection(db, "tasks"), where("createdByUid", "==", user.uid));
 
-      unsub = onSnapshot(
-        q1,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
-        () => setLoading(false)
-      );
-      unsub2 = onSnapshot(
-        q2,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
-        () => setLoading(false)
-      );
-      unsub3 = onSnapshot(
-        q3,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
-        () => setLoading(false)
-      );
+      unsub = onSnapshot(q1, (snap) => applySnapshot("assigneeId", snap), () => setLoading(false));
+      unsub2 = onSnapshot(q2, (snap) => applySnapshot("assignedTo", snap), () => setLoading(false));
+      unsub3 = onSnapshot(q3, (snap) => applySnapshot("createdByUid", snap), () => setLoading(false));
     }
 
     return () => {
@@ -321,13 +334,18 @@ export default function TasksPage() {
       q,
       (snap) => {
         const logs = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as TaskActivityLog[];
-        const getLogTime = (log: any) => {
+        type LogTs = { toMillis?: () => number; toDate?: () => Date; seconds?: number } | string | number | null | undefined;
+        type LogLike = { timestamp?: LogTs; createdAt?: LogTs; action?: string };
+        const getLogTime = (log: LogLike) => {
           if (!log.timestamp && !log.createdAt) return 0;
           const ts = log.timestamp || log.createdAt;
-          if (typeof ts?.toMillis === "function") return ts.toMillis();
-          if (typeof ts?.toDate === "function") return ts.toDate().getTime();
-          if (ts?.seconds) return ts.seconds * 1000;
-          const d = new Date(ts);
+          if (ts && typeof ts === "object") {
+            if (typeof ts.toMillis === "function") return ts.toMillis();
+            if (typeof ts.toDate === "function") return ts.toDate().getTime();
+            if (ts.seconds) return ts.seconds * 1000;
+            return 0;
+          }
+          const d = new Date(ts as string | number);
           return isNaN(d.getTime()) ? 0 : d.getTime();
         };
         const actionPriority: Record<string, number> = {
@@ -343,12 +361,14 @@ export default function TasksPage() {
           DELETED: 9,
         };
         // Sort chronologically (oldest event to newest) with secondary sort on action lifecycle
-        logs.sort((a: any, b: any) => {
+        logs.sort((x, y) => {
+          const a = x as unknown as LogLike;
+          const b = y as unknown as LogLike;
           const timeA = getLogTime(a);
           const timeB = getLogTime(b);
           if (timeA !== timeB) return timeA - timeB;
-          const rankA = actionPriority[a.action] || 5;
-          const rankB = actionPriority[b.action] || 5;
+          const rankA = actionPriority[a.action ?? ""] || 5;
+          const rankB = actionPriority[b.action ?? ""] || 5;
           return rankA - rankB;
         });
         setTaskAuditLogs(logs);
@@ -644,7 +664,7 @@ export default function TasksPage() {
     setSavingEdit(true);
     try {
       const isReassigned = editFormData.assigneeId !== editingTask.assigneeId;
-      const updates: Record<string, any> = {
+      const updates: Record<string, unknown> = {
         title: editFormData.title.trim(),
         desc: editFormData.desc.trim(),
         description: editFormData.desc.trim(),
@@ -669,7 +689,7 @@ export default function TasksPage() {
         actorId: user?.uid || "admin",
         actorName: profile?.displayName || "Admin",
         actorRole: role || "super_admin",
-        action: isReassigned ? "REASSIGNED" : ("STATUS_CHANGE" as any),
+        action: isReassigned ? "REASSIGNED" : "STATUS_CHANGE",
         comment: isReassigned
           ? `Task reassigned to ${editFormData.assigneeName}`
           : "Task details updated by Administrator",
@@ -692,8 +712,8 @@ export default function TasksPage() {
 
       toast.success("Task updated successfully!");
       setEditingTask(null);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to update task");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update task");
     } finally {
       setSavingEdit(false);
     }
@@ -721,8 +741,8 @@ export default function TasksPage() {
 
       toast.success("Task deleted successfully!");
       setDeletingTask(null);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to delete task");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete task");
     } finally {
       setDeletingLoading(false);
     }
@@ -770,15 +790,42 @@ export default function TasksPage() {
   };
 
   /* ── Filtered Tasks ── */
+  const isAssignedTo = useCallback(
+    (t: Task, emp: EmpOption) =>
+      t.assigneeId === emp.uid ||
+      t.assignedTo === emp.uid ||
+      // Legacy tasks may only carry the employee doc id / employeeId
+      t.assigneeId === emp.employeeId ||
+      t.assignedTo === emp.employeeId,
+    []
+  );
+
+  const selectedEmployee = useMemo(
+    () => (employeeFilter ? employees.find((e) => e.uid === employeeFilter) || null : null),
+    [employees, employeeFilter]
+  );
+
+  const taskCountByEmployee = useMemo(() => {
+    const counts: Record<string, number> = {};
+    employees.forEach((e) => {
+      counts[e.uid] = tasks.filter((t) => isAssignedTo(t, e)).length;
+    });
+    return counts;
+  }, [employees, tasks, isAssignedTo]);
+
   const filteredTasks = useMemo(() => {
-    if (!searchFilter.trim()) return tasks;
-    return tasks.filter(
+    let list = tasks;
+    if (isAdmin && selectedEmployee) {
+      list = list.filter((t) => isAssignedTo(t, selectedEmployee));
+    }
+    if (!searchFilter.trim()) return list;
+    return list.filter(
       (t) =>
         t.title.toLowerCase().includes(searchFilter.toLowerCase()) ||
         (t.assigneeName || "").toLowerCase().includes(searchFilter.toLowerCase()) ||
         (t.desc && t.desc.toLowerCase().includes(searchFilter.toLowerCase()))
     );
-  }, [tasks, searchFilter]);
+  }, [tasks, searchFilter, isAdmin, selectedEmployee, isAssignedTo]);
 
   /* ── Personal Employee Metrics for Banner ── */
   const personalProgress = useMemo(() => {
@@ -910,16 +957,61 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* ── Search Bar ── */}
-      <div style={{ marginBottom: 16, maxWidth: 360 }}>
+      {/* ── Search Bar + Employee Filter ── */}
+      <div style={{ marginBottom: 16, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <input
           className="input-base"
           placeholder="Filter tasks by title or assignee…"
           value={searchFilter}
           onChange={(e) => setSearchFilter(e.target.value)}
-          style={{ fontSize: 12 }}
+          style={{ fontSize: 12, maxWidth: 360, flex: "1 1 240px" }}
         />
+        {isAdmin && (
+          <>
+            <div style={{ position: "relative", flex: "0 1 280px", minWidth: 200 }}>
+              <User
+                size={13}
+                style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", pointerEvents: "none" }}
+              />
+              <select
+                id="task-employee-filter"
+                aria-label="Filter tasks by employee"
+                className="input-base"
+                value={employeeFilter}
+                onChange={(e) => setEmployeeFilter(e.target.value)}
+                style={{ fontSize: 12, paddingLeft: 30, width: "100%", cursor: "pointer" }}
+              >
+                <option value="">All Employees ({tasks.length} tasks)</option>
+                {employees.map((emp) => (
+                  <option key={emp.uid} value={emp.uid}>
+                    {emp.name} ({emp.employeeId}) — {taskCountByEmployee[emp.uid] || 0} task
+                    {(taskCountByEmployee[emp.uid] || 0) === 1 ? "" : "s"}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {selectedEmployee && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setEmployeeFilter("")}
+                style={{ fontSize: 12, padding: "6px 10px", gap: 4 }}
+                title="Clear employee filter"
+              >
+                <X size={12} /> Clear
+              </button>
+            )}
+          </>
+        )}
       </div>
+
+      {isAdmin && selectedEmployee && !loading && (
+        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: -8, marginBottom: 14 }}>
+          Showing {filteredTasks.length} task{filteredTasks.length === 1 ? "" : "s"} assigned to{" "}
+          <strong style={{ color: "var(--text-primary)" }}>{selectedEmployee.name}</strong>
+          {filteredTasks.length === 0 && " — no tasks assigned yet."}
+        </div>
+      )}
 
       {/* Loading */}
       {loading && (
@@ -932,6 +1024,7 @@ export default function TasksPage() {
       {/* ── Kanban View ── */}
       {!loading && viewMode === "kanban" && (
         <div
+          className="tasks-kanban-grid"
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(4, minmax(280px, 1fr))",
@@ -954,6 +1047,7 @@ export default function TasksPage() {
                 onDragLeave={onColumnDragLeave}
                 style={{
                   minHeight: 160,
+                  minWidth: 0,
                   borderRadius: "var(--radius)",
                   border: isOver ? `2px dashed ${color}` : "2px dashed transparent",
                   padding: 4,
@@ -1000,6 +1094,8 @@ export default function TasksPage() {
                         style={{
                           padding: "14px 16px",
                           cursor: "grab",
+                          minWidth: 0,
+                          overflow: "hidden",
                           opacity: draggingId === t.id ? 0.35 : 1,
                           transition: "opacity 0.15s, box-shadow 0.15s",
                           boxShadow: draggingId === t.id ? "none" : "0 1px 4px rgba(0,0,0,0.06)",
@@ -1038,10 +1134,38 @@ export default function TasksPage() {
                         </div>
 
                         {/* Title & Description */}
-                        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, lineHeight: 1.4 }}>{t.title}</div>
+                        <div
+                          title={t.title}
+                          style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, lineHeight: 1.4, ...WRAP_TEXT }}
+                        >
+                          {t.title}
+                        </div>
                         {t.desc && (
-                          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8, lineHeight: 1.5 }}>
-                            {t.desc}
+                          <div style={{ marginBottom: 8 }}>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: "var(--text-muted)",
+                                lineHeight: 1.5,
+                                whiteSpace: "pre-line",
+                                ...WRAP_TEXT,
+                                ...(expandedTasks.has(t.id) ? {} : clampLines(3)),
+                              }}
+                            >
+                              {t.desc}
+                            </div>
+                            {isLongText(t.desc) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExpanded(t.id);
+                                }}
+                                style={SHOW_MORE_BTN}
+                              >
+                                {expandedTasks.has(t.id) ? "Show less" : "Show more"}
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -1056,6 +1180,7 @@ export default function TasksPage() {
                               fontSize: 11,
                               color: "var(--accent-amber)",
                               marginBottom: 8,
+                              ...WRAP_TEXT,
                             }}
                           >
                             <strong>Changes Requested:</strong> {t.lastReviewComment}
@@ -1063,8 +1188,8 @@ export default function TasksPage() {
                         )}
 
                         {/* Assignee & Deadline */}
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             <User size={11} /> {(t.assigneeName || "Unassigned").split(" ")[0]}
                           </span>
                           {t.deadline && (
@@ -1246,9 +1371,29 @@ export default function TasksPage() {
 
                 return (
                   <tr key={t.id}>
-                    <td>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{t.title}</div>
-                      {t.desc && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>{t.desc}</div>}
+                    <td style={{ maxWidth: 360 }}>
+                      <div title={t.title} style={{ fontWeight: 600, fontSize: 13, ...WRAP_TEXT }}>{t.title}</div>
+                      {t.desc && (
+                        <>
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: "var(--text-muted)",
+                              marginTop: 2,
+                              whiteSpace: "pre-line",
+                              ...WRAP_TEXT,
+                              ...(expandedTasks.has(t.id) ? {} : clampLines(2)),
+                            }}
+                          >
+                            {t.desc}
+                          </div>
+                          {isLongText(t.desc, 90) && (
+                            <button type="button" onClick={() => toggleExpanded(t.id)} style={SHOW_MORE_BTN}>
+                              {expandedTasks.has(t.id) ? "Show less" : "Show more"}
+                            </button>
+                          )}
+                        </>
+                      )}
                     </td>
                     <td style={{ fontSize: 13, color: "var(--text-secondary)", whiteSpace: "nowrap" }}>{t.assigneeName}</td>
                     <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
@@ -1363,7 +1508,7 @@ export default function TasksPage() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
               <div>
                 <h3 style={{ fontSize: 16, fontWeight: 700 }}>Submit Task for Admin Review</h3>
-                <p style={{ fontSize: 12, color: "var(--text-muted)" }}>{submitTaskTarget.title}</p>
+                <p style={{ fontSize: 12, color: "var(--text-muted)", ...WRAP_TEXT }}>{submitTaskTarget.title}</p>
               </div>
               <button className="btn btn-ghost" style={{ padding: "4px 8px" }} onClick={() => setSubmitTaskTarget(null)}>
                 <X size={16} />
@@ -1460,7 +1605,7 @@ export default function TasksPage() {
               </button>
             </div>
 
-            <div style={{ marginBottom: 14, fontSize: 13 }}>
+            <div style={{ marginBottom: 14, fontSize: 13, ...WRAP_TEXT }}>
               Task: <strong>{reviewModalTask.title}</strong>
               <br />
               Assignee: <strong>{reviewModalTask.assigneeName}</strong>
@@ -1475,6 +1620,10 @@ export default function TasksPage() {
                   borderRadius: "var(--radius-sm)",
                   fontSize: 12,
                   marginBottom: 14,
+                  whiteSpace: "pre-line",
+                  maxHeight: 220,
+                  overflowY: "auto",
+                  ...WRAP_TEXT,
                 }}
               >
                 <span style={{ color: "var(--text-muted)", fontWeight: 600, display: "block", marginBottom: 2 }}>
@@ -1597,7 +1746,7 @@ export default function TasksPage() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
               <div>
                 <h3 style={{ fontSize: 16, fontWeight: 700 }}>Task Activity Timeline & Time Tracking</h3>
-                <p style={{ fontSize: 12, color: "var(--text-muted)" }}>{timelineTask.title}</p>
+                <p style={{ fontSize: 12, color: "var(--text-muted)", ...WRAP_TEXT }}>{timelineTask.title}</p>
               </div>
               <button className="btn btn-ghost" style={{ padding: "4px 8px" }} onClick={() => setTimelineTask(null)}>
                 <X size={16} />
@@ -1679,7 +1828,7 @@ export default function TasksPage() {
                         {log.timestamp ? formatDateTime(log.timestamp) : "—"}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12 }}>{log.description}</div>
+                    <div style={{ fontSize: 12, ...WRAP_TEXT }}>{log.description}</div>
                     <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>By: {log.actorName}</div>
                   </div>
                 ))}
@@ -2163,7 +2312,7 @@ export default function TasksPage() {
                 <X size={16} />
               </button>
             </div>
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 20 }}>
+            <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 20, ...WRAP_TEXT }}>
               Are you sure you want to delete task <strong>&quot;{deletingTask.title}&quot;</strong>? This action will permanently remove the task and cannot be undone.
             </p>
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>

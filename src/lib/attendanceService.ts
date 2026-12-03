@@ -391,7 +391,7 @@ export function generateRealisticAttendanceSeed({
   const holidaySet = new Set(holidays);
   const weeklyOffSet = new Set(weeklyOffDays);
 
-  let current = new Date(start);
+  const current = new Date(start);
   let dayIndex = 0;
 
   while (current <= end) {
@@ -670,14 +670,14 @@ export function sanitizeAttendanceRecord<T extends {
         breakStart: "",
         breakEnd: "",
         hoursWorked: "—",
-        status: "Weekend" as any,
+        status: "Weekend" as T["status"],
         notes: rec.notes || "Weekly Off",
       };
     }
     if (!rec.status) {
       return {
         ...rec,
-        status: "Weekend" as any,
+        status: "Weekend" as T["status"],
         hoursWorked: "—",
         notes: "Weekly Off",
       };
@@ -723,7 +723,7 @@ export function sanitizeAttendanceRecord<T extends {
       breakStart,
       breakEnd,
       hoursWorked: classification.hoursWorked,
-      status: classification.status as any,
+      status: classification.status as T["status"],
       notes: classification.notes || "Standard shift",
     };
   }

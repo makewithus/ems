@@ -434,7 +434,8 @@ export default function DocumentsPage() {
       }
     );
     return () => unsub();
-  }, []);
+    // Re-run once the role resolves so admins don't get stuck on an empty list.
+  }, [isAdmin]);
 
   const folder = FOLDERS.find((f) => f.id === selectedFolder);
 

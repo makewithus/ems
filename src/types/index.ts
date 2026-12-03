@@ -271,7 +271,7 @@ export interface TaskActivityLog {
   module?: string;
   entityType?: string;
   entityId?: string;
-  timestamp: string | any;
+  timestamp: string | Date;
 }
 
 export interface Notification {
@@ -297,3 +297,16 @@ export interface ActivityLog {
   details?: string;
   createdAt: Timestamp;
 }
+
+/* ─── Loosely-typed Firestore helpers ─────────────────────────── */
+
+/** Firestore Timestamp-like value as stored (Timestamp object or {seconds}). */
+export type TimestampLike = { toDate?: () => Date; toMillis?: () => number; seconds?: number };
+
+/**
+ * A Firestore document from a collection without a strict schema in this app
+ * (raw employee / attendance / leave / task rows read straight from snapshots).
+ * Kept as the single, documented escape hatch instead of scattered `any`s.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type FirestoreDoc = Record<string, any>;

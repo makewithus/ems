@@ -1,4 +1,5 @@
 "use client";
+import type { FirestoreDoc } from "@/types";
 import { useState, useEffect } from "react";
 import { Download, BarChart3, FileText, Users, Calendar, DollarSign, FolderOpen, Loader2 } from "lucide-react";
 import {
@@ -64,7 +65,7 @@ export default function ReportsPage() {
     const unsub = onSnapshot(q, (snap) => {
       const map: Record<string, { present: number; absent: number; late: number }> = {};
       snap.docs.forEach((d) => {
-        const data = sanitizeAttendanceRecord(d.data() as any);
+        const data = sanitizeAttendanceRecord(d.data() as FirestoreDoc);
         const date: string = data.date ?? "";
         if (!date) return;
         const key = new Date(date).toLocaleString("default", { month: "short", year: "2-digit" });

@@ -1,6 +1,7 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import { Check, AlertTriangle, ArrowRight } from "lucide-react";
+import { backendFetch } from "@/lib/backendApi";
 
 interface VoiceWidgetProps {
   sidebarOpen?: boolean;
@@ -88,7 +89,7 @@ export default function VoiceWidget({ sidebarOpen = true }: VoiceWidgetProps) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("http://localhost:8000/api/actions/preview", {
+      const res = await backendFetch("/api/actions/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transcript: text, doc_id: docId }),
@@ -106,7 +107,7 @@ export default function VoiceWidget({ sidebarOpen = true }: VoiceWidgetProps) {
   const handleConfirm = async () => {
     setLoading(true);
     try {
-      const res = await fetch("http://localhost:8000/api/actions/execute", {
+      const res = await backendFetch("/api/actions/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transcript: text, doc_id: docId, confirmed: true }),

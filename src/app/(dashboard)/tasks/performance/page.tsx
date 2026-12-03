@@ -9,22 +9,16 @@ import {
   AlertCircle,
   TrendingUp,
   Search,
-  Filter,
   Plus,
   ArrowRight,
   ShieldAlert,
   ChevronDown,
-  ChevronRight,
   MessageSquare,
   FileCheck2,
   ExternalLink,
   History,
-  RotateCcw,
-  Sparkles,
-  Layers,
   Calendar,
   Hourglass,
-  SlidersHorizontal,
   X,
   Loader2,
   AlertTriangle,
@@ -45,10 +39,9 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { Task, TaskPriority, TaskStatus, TaskActivityLog, Role } from "@/types";
-import { formatDate, formatDateTime, timeAgo, formatDeadlineHealth, isValidUrl } from "@/lib/utils";
+import { formatDate, formatDateTime, formatDeadlineHealth, isValidUrl } from "@/lib/utils";
 import {
   calculateEmployeeWorkloads,
-  calculateProgress,
   normalizeTaskStatus,
   isTaskCompleted,
   isTaskUnderReview,
@@ -58,7 +51,6 @@ import {
   isSubmissionDelayed,
   transitionTaskStatus,
   logTaskActivity,
-  EmployeeWorkload,
   toDateObj,
 } from "@/lib/taskService";
 import { toast } from "sonner";
@@ -79,6 +71,8 @@ export default function TeamPerformancePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [workloadFilter, setWorkloadFilter] = useState<string>("all");
   const [selectedEmployeeUid, setSelectedEmployeeUid] = useState<string | null>(null);
+  // Admin-only: scope the lists on every tab to one employee ("" = all employees)
+  const [employeeFilter, setEmployeeFilter] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "reviewQueue" | "deadlines" | "audit">("overview");
 
   // Review & Override Modals
@@ -178,6 +172,17 @@ export default function TeamPerformancePage() {
     if (!user?.uid) return;
 
     const taskMap = new Map<string, Task>();
+    // Employee mode: one map per listener, rebuilt from each snapshot, so
+    // deleted / reassigned-away tasks are removed rather than lingering.
+    const sourceMaps: Record<string, Map<string, Task>> = {};
+    const applySnapshot = (source: string, snap: import("firebase/firestore").QuerySnapshot) => {
+      const m = new Map<string, Task>();
+      snap.docs.forEach((d) => m.set(d.id, mapDoc(d)));
+      sourceMaps[source] = m;
+      taskMap.clear();
+      Object.values(sourceMaps).forEach((sm) => sm.forEach((t, id) => taskMap.set(id, t)));
+      mergeAndSet();
+    };
 
     const mergeAndSet = () => {
       const taskList = Array.from(taskMap.values());
@@ -246,31 +251,14 @@ export default function TeamPerformancePage() {
 
       const unsub1 = onSnapshot(
         q1,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
+        (snap) => applySnapshot("assigneeId", snap),
         (err) => {
           console.error("Error fetching tasks (assigneeId):", err);
           setLoading(false);
         }
       );
-      const unsub2 = onSnapshot(
-        q2,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
-        () => setLoading(false)
-      );
-      const unsub3 = onSnapshot(
-        q3,
-        (snap) => {
-          snap.docs.forEach((d) => taskMap.set(d.id, mapDoc(d)));
-          mergeAndSet();
-        },
-        () => setLoading(false)
-      );
+      const unsub2 = onSnapshot(q2, (snap) => applySnapshot("assignedTo", snap), () => setLoading(false));
+      const unsub3 = onSnapshot(q3, (snap) => applySnapshot("createdByUid", snap), () => setLoading(false));
 
       return () => {
         unsub1();
@@ -331,9 +319,32 @@ export default function TeamPerformancePage() {
     };
   }, [tasks, employeeWorkloads]);
 
+  /* ── Employee filter (admin) ── */
+  const filterEmployee = useMemo(
+    () => (isAdmin && employeeFilter ? employees.find((e) => e.uid === employeeFilter) || null : null),
+    [isAdmin, employeeFilter, employees]
+  );
+
+  const matchesEmployeeFilter = useMemo(() => {
+    if (!filterEmployee) return () => true;
+    const ids = new Set([filterEmployee.uid, filterEmployee.employeeId].filter(Boolean));
+    return (t: Task) => ids.has(t.assigneeId || "") || ids.has(t.assignedTo || "");
+  }, [filterEmployee]);
+
+  const taskCountByEmployee = useMemo(() => {
+    const counts: Record<string, number> = {};
+    employees.forEach((e) => {
+      counts[e.uid] = tasks.filter(
+        (t) => t.assigneeId === e.uid || t.assignedTo === e.uid || t.assigneeId === e.employeeId || t.assignedTo === e.employeeId
+      ).length;
+    });
+    return counts;
+  }, [employees, tasks]);
+
   // Filtered Employees
   const filteredWorkloads = useMemo(() => {
     return employeeWorkloads.filter((emp) => {
+      if (filterEmployee && emp.uid !== filterEmployee.uid) return false;
       const matchesSearch =
         emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         emp.employeeId.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -348,19 +359,26 @@ export default function TeamPerformancePage() {
 
       return matchesSearch && matchesWorkload;
     });
-  }, [employeeWorkloads, searchQuery, workloadFilter]);
+  }, [employeeWorkloads, searchQuery, workloadFilter, filterEmployee]);
 
   // Tasks under review
   const reviewQueueTasks = useMemo(() => {
-    return tasks.filter((t) => isTaskUnderReview(t.status));
-  }, [tasks]);
+    return tasks.filter((t) => isTaskUnderReview(t.status) && matchesEmployeeFilter(t));
+  }, [tasks, matchesEmployeeFilter]);
 
   // Overdue and upcoming deadline tasks
   const overdueAndUpcomingTasks = useMemo(() => {
     return tasks
-      .filter((t) => !isTaskCompleted(t.status) && t.deadline)
+      .filter((t) => !isTaskCompleted(t.status) && t.deadline && matchesEmployeeFilter(t))
       .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime());
-  }, [tasks]);
+  }, [tasks, matchesEmployeeFilter]);
+
+  // Audit logs scoped to the filtered employee's tasks (timeline modal still uses all logs)
+  const filteredAuditLogs = useMemo(() => {
+    if (!filterEmployee) return auditLogs;
+    const taskIds = new Set(tasks.filter(matchesEmployeeFilter).map((t) => t.id));
+    return auditLogs.filter((l) => taskIds.has(l.entityId || "") || taskIds.has(l.taskId || ""));
+  }, [auditLogs, tasks, filterEmployee, matchesEmployeeFilter]);
 
   // Tasks for selected employee
   const selectedEmployeeTasks = useMemo(() => {
@@ -964,6 +982,50 @@ export default function TeamPerformancePage() {
         </div>
       </div>
 
+      {/* ── Employee Filter (admin) — scopes every tab's list ── */}
+      {isAdmin && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
+          <div style={{ position: "relative", flex: "0 1 320px", minWidth: 220 }}>
+            <Users
+              size={13}
+              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", pointerEvents: "none" }}
+            />
+            <select
+              id="performance-employee-filter"
+              aria-label="Filter by employee"
+              className="input-base"
+              value={employeeFilter}
+              onChange={(e) => setEmployeeFilter(e.target.value)}
+              style={{ fontSize: 12, paddingLeft: 30, width: "100%", cursor: "pointer" }}
+            >
+              <option value="">All Employees ({employees.length})</option>
+              {employees.map((emp) => (
+                <option key={emp.uid} value={emp.uid}>
+                  {emp.name} ({emp.employeeId}) — {taskCountByEmployee[emp.uid] || 0} task
+                  {(taskCountByEmployee[emp.uid] || 0) === 1 ? "" : "s"}
+                </option>
+              ))}
+            </select>
+          </div>
+          {filterEmployee && (
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setEmployeeFilter("")}
+                style={{ fontSize: 12, padding: "6px 10px", gap: 4 }}
+                title="Clear employee filter"
+              >
+                <X size={12} /> Clear
+              </button>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Showing data for <strong style={{ color: "var(--text-primary)" }}>{filterEmployee.name}</strong> in every tab below
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {/* ── Sub-navigation Tabs ── */}
       <div
         style={{
@@ -1410,9 +1472,9 @@ export default function TeamPerformancePage() {
                             : "4px solid var(--accent-blue)",
                         }}
                       >
-                        <div style={{ flex: 1, marginRight: 16 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                            <span style={{ fontWeight: 600, fontSize: 13 }}>{t.title}</span>
+                        <div style={{ flex: 1, marginRight: 16, minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+                            <span style={{ fontWeight: 600, fontSize: 13, minWidth: 0, overflowWrap: "anywhere", wordBreak: "break-word" }}>{t.title}</span>
                             <span
                               className="badge"
                               style={{
@@ -1566,7 +1628,7 @@ export default function TeamPerformancePage() {
                       <tr key={t.id} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.06)", transition: "background 0.15s ease" }}>
                         {/* Task Title & Desc */}
                         <td style={{ padding: "13px 16px", verticalAlign: "middle" }}>
-                          <div style={{ fontWeight: 700, fontSize: 13, color: "var(--text-primary)", marginBottom: 3, lineHeight: 1.3 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13, color: "var(--text-primary)", marginBottom: 3, lineHeight: 1.3, maxWidth: 360, overflowWrap: "anywhere", wordBreak: "break-word" }}>
                             {t.title}
                           </div>
                           {t.desc && (
@@ -1580,6 +1642,7 @@ export default function TeamPerformancePage() {
                                 WebkitBoxOrient: "vertical",
                                 overflow: "hidden",
                                 maxWidth: 320,
+                                overflowWrap: "anywhere", wordBreak: "break-word",
                               }}
                             >
                               {t.desc}
@@ -1865,7 +1928,7 @@ export default function TeamPerformancePage() {
                       >
                         {/* Task Title & Description */}
                         <td style={{ padding: "13px 16px", verticalAlign: "middle" }}>
-                          <div style={{ fontWeight: 700, fontSize: 13, color: "var(--text-primary)", marginBottom: 3, lineHeight: 1.3 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13, color: "var(--text-primary)", marginBottom: 3, lineHeight: 1.3, maxWidth: 360, overflowWrap: "anywhere", wordBreak: "break-word" }}>
                             {t.title}
                           </div>
                           {t.desc && (
@@ -1879,6 +1942,7 @@ export default function TeamPerformancePage() {
                                 WebkitBoxOrient: "vertical",
                                 overflow: "hidden",
                                 maxWidth: 360,
+                                overflowWrap: "anywhere", wordBreak: "break-word",
                               }}
                             >
                               {t.desc}
@@ -2240,14 +2304,14 @@ export default function TeamPerformancePage() {
             </p>
           </div>
 
-          {auditLogs.length === 0 ? (
+          {filteredAuditLogs.length === 0 ? (
             <div className="card" style={{ padding: "48px 0", textAlign: "center", color: "var(--text-muted)" }}>
               <History size={36} style={{ margin: "0 auto 8px", opacity: 0.3 }} />
               <p style={{ fontSize: 13 }}>No audit logs recorded yet.</p>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {auditLogs.map((log) => (
+              {filteredAuditLogs.map((log) => (
                 <div
                   key={log.id}
                   className="card"

@@ -8,7 +8,7 @@ import { useAttendanceStore } from "@/store/attendance.store";
 import { useEmployeeAttendance, recordClockIn, recordClockOut } from "@/hooks/useAttendance";
 import { db } from "@/lib/firebase";
 import {
-  collection, query, where, onSnapshot, orderBy, limit, doc,
+  collection, query, where, onSnapshot, orderBy, limit,
 } from "firebase/firestore";
 import { formatCurrency, fmt24to12, parseTimeToMinutes } from "@/lib/utils";
 import { calculateLoginStreak, toLocalDateString } from "@/lib/attendanceService";

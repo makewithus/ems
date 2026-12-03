@@ -189,11 +189,18 @@ service cloud.firestore {
       allow create: if isHRAdmin()
         || (isSignedIn()
             && request.auth.uid == userId
-            && request.resource.data.get('role', 'employee') == 'employee');
+            && request.resource.data.get('role', 'employee') == 'employee'
+            // SECURITY: a self-created profile may not claim an employeeId;
+            // employeeId links are assigned by HR only.
+            && !('employeeId' in request.resource.data));
       allow update: if isHRAdmin()
         || (isSignedIn()
             && request.auth.uid == userId
-            && request.resource.data.get('role', null) == resource.data.get('role', null));
+            && request.resource.data.get('role', null) == resource.data.get('role', null)
+            // SECURITY: employeeId drives access to payroll, payslips, attendance,
+            // leaves and documents — users must not be able to change their own.
+            && request.resource.data.get('employeeId', null) == resource.data.get('employeeId', null)
+            && request.resource.data.get('companyId', null) == resource.data.get('companyId', null));
     }
 
     // ── /companies ───────────────────────────────────────────────────────
@@ -356,14 +363,22 @@ service cloud.firestore {
               || resource.data.assigneeId == request.auth.uid
               || resource.data.createdByUid == request.auth.uid
            ));
-      allow create: if isSignedIn();
+      // SECURITY: non-admins must create tasks as themselves, starting in Pending.
+      allow create: if isHRAdmin()
+        || (isSignedIn()
+            && request.resource.data.get('createdByUid', '') == request.auth.uid
+            && request.resource.data.get('status', 'Pending') == 'Pending');
+      // SECURITY: non-admins cannot reassign a task or change its creator.
       allow update:
         if isHRAdmin()
         || (isSignedIn() && (
               resource.data.assignedTo == request.auth.uid
               || resource.data.assigneeId == request.auth.uid
               || resource.data.createdByUid == request.auth.uid
-           ) && request.resource.data.get('status', '') != 'Completed');
+           ) && request.resource.data.get('status', '') != 'Completed'
+             && request.resource.data.get('assigneeId', null) == resource.data.get('assigneeId', null)
+             && request.resource.data.get('assignedTo', null) == resource.data.get('assignedTo', null)
+             && request.resource.data.get('createdByUid', null) == resource.data.get('createdByUid', null));
       allow delete: if isHRAdmin();
     }
 
@@ -432,15 +447,23 @@ service cloud.firestore {
 
     // ── /auditLogs ────────────────────────────────────────────────────
     match /auditLogs/{logId} {
-      allow read, create: if isSignedIn();
-      allow write:        if isHRAdmin();
+      // Read stays open to signed-in users (Team Performance + task timelines need it).
+      allow read: if isSignedIn();
+      // SECURITY: non-admins may only log actions as themselves, and cannot
+      // claim an admin role in the entry (prevents forged audit trails).
+      allow create: if isHRAdmin()
+        || (isSignedIn()
+            && request.resource.data.get('actorId', '') == request.auth.uid
+            && !(request.resource.data.get('actorRole', '') in ['super_admin', 'SUPER_ADMIN', 'hr_admin', 'HR_ADMIN', 'admin', 'ADMIN']));
+      // Audit entries are immutable for everyone except HR admins.
+      allow update, delete: if isHRAdmin();
     }
 
     // ── /issues ───────────────────────────────────────────────────────
-    // Authenticated users can read issues; only HR Admins can write.
+    // SECURITY: issues are admin-only (the Issues page is admin-only and
+    // employees never read this collection).
     match /issues/{issueId} {
-      allow read:  if isSignedIn();
-      allow write: if isHRAdmin();
+      allow read, write: if isHRAdmin();
     }
 
     // ── /invoices ─────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 "use client";
+import type { FirestoreDoc } from "@/types";
 import { useState, useMemo, useEffect } from "react";
 import {
   Clock, Play, Square, Coffee, ChevronDown, Loader2,
@@ -11,7 +12,7 @@ import { formatDate, fmt24to12, computeHoursWorked } from "@/lib/utils";
 import { db } from "@/lib/firebase";
 import { collection, onSnapshot, query, where, QuerySnapshot, DocumentData } from "firebase/firestore";
 import { useDepartments } from "@/hooks/useDepartments";
-import { reconcileAttendanceForDate, AttendanceReconciliation } from "@/lib/attendanceService";
+import { reconcileAttendanceForDate, type EmployeeInfo, type LeaveItem } from "@/lib/attendanceService";
 import {
   useAttendanceByDate,
   useEmployeeAttendance,
@@ -48,10 +49,10 @@ export default function AttendancePage() {
   const [clocking, setClocking] = useState(false);
   const [breaking, setBreaking] = useState(false);
   const [quickGlance, setQuickGlance] = useState<{ employeeId: string; employeeName: string } | null>(null);
-  const [totalHeadcount, setTotalHeadcount] = useState(0);
-  const [onLeaveCount, setOnLeaveCount] = useState(0);
-  const [employeesList, setEmployeesList] = useState<any[]>([]);
-  const [leavesList, setLeavesList] = useState<any[]>([]);
+  const [, setTotalHeadcount] = useState(0);
+  const [, setOnLeaveCount] = useState(0);
+  const [employeesList, setEmployeesList] = useState<EmployeeInfo[]>([]);
+  const [leavesList, setLeavesList] = useState<LeaveItem[]>([]);
   const { departments } = useDepartments();
   const today = formatDate(new Date().toISOString());
   const todayStr = new Date().toISOString().split("T")[0];
@@ -60,8 +61,8 @@ export default function AttendancePage() {
     if (!isAdmin) return;
     const unsub = onSnapshot(collection(db, "employees"), (snap) => {
       const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setEmployeesList(all);
-      const active = all.filter((d: any) => d.status === "Active");
+      setEmployeesList(all as EmployeeInfo[]);
+      const active = all.filter((d: FirestoreDoc) => d.status === "Active");
       setTotalHeadcount(active.length);
     });
     return () => unsub();
@@ -74,10 +75,10 @@ export default function AttendancePage() {
       where("status", "==", "Approved")
     );
     const unsub = onSnapshot(qLeaves, (snap: QuerySnapshot<DocumentData>) => {
-      const leaves = snap.docs.map((d) => ({ id: d.id, ...d.data() } as any));
-      setLeavesList(leaves);
+      const leaves = snap.docs.map((d) => ({ id: d.id, ...d.data() } as FirestoreDoc));
+      setLeavesList(leaves as LeaveItem[]);
       const activeLeaves = new Set<string>();
-      leaves.forEach((data: any) => {
+      leaves.forEach((data: FirestoreDoc) => {
         const start = data.startDate;
         const end = data.endDate;
         if (start && end && selectedDate >= start && selectedDate <= end) {
